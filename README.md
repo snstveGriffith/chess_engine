@@ -2,12 +2,14 @@
 
 A small chess engine in Python with a pygame board. You play white, the computer plays black.
 
+Fork of [commonLuke/chess_engine](https://github.com/commonLuke/chess_engine) with rule fixes, a faster search and tests.
+
 ## Installation
 
 Run the following commands in a terminal:
 
 ```bash
-git clone https://github.com/commonLuke/chess_engine.git
+git clone https://github.com/snstveGriffith/chess_engine.git
 cd chess_engine
 python3 -m venv .venv
 source .venv/bin/activate
