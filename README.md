@@ -9,10 +9,13 @@ Run the following commands in a terminal:
 ```bash
 git clone https://github.com/commonLuke/chess_engine.git
 cd chess_engine
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 python game.py
 ```
 
+On macOS the command outside a virtual environment is `python3`, not `python`.
 If `pygame` fails to install on a recent Python version, `pip install pygame-ce` works the same way.
 
 ## How it works
