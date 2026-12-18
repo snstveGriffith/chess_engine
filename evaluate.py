@@ -1,79 +1,44 @@
-from board import Board
-
 ## PIECE VALUES
-## pawn(1) = 1
-## knight(2) = 3
-## bishop(3) = 3
-## rook(4) = 5
-## queen(5) = 9
+## pawn(1) = 1, knight(2) = 3, bishop(3) = 3, rook(4) = 5, queen(5) = 9
+PIECE_VALUES = {1: 1, 2: 3, 3: 3, 4: 5, 5: 9, 6: 0}
 
-class Evaluate:
-    def __init__(self):
-        pass
+## Bonus by ring: 0 = the 4 center squares, 1 = the ring around them, 2 = next ring, 3 = edge
+KNIGHT_RING_BONUS = (0.5, 0.25, -0.25, -0.5)
+BISHOP_RING_BONUS = (0.5, 0.25, 0, 0)
 
-    def evaluate(self, board):
-        score = 0
+## King safety on the back rank, by column
+KING_SAFETY = {1: 0.25, 2: 0.75, 6: 0.75, 7: 0.25}
 
-        for ri, r in enumerate(board.state):
-            for ci, p in enumerate(r):
 
-                if p > 0:
-                    team = 1
-                elif p < 0:
-                    team = -1
-                else:
-                    continue
+def ring(row, col):
+    return int(max(abs(row - 3.5), abs(col - 3.5)))
 
-                if p == 1 or p == -1: ## PAWNS
-                    score += 1 * team
 
-                    ## DOUBLED PAWNS
-                    if team == 1:
-                        if ri + 1 <= 7:
-                            if board.state[ri + 1][ci] == 1:
-                                score -= 0.5
-                    elif team == -1:
-                        if ri - 1 >= 0:
-                            if board.state[ri - 1][ci] == -1:
-                                score += 0.5
+def evaluate(board):
+    ## Positive = good for white, negative = good for black
+    s = board.state
+    score = 0
 
-                if p == 2 or p == -2: ## KNIGHTS
-                    score += 3 * team
+    for row in range(8):
+        for col in range(8):
+            p = s[row][col]
+            if p == 0:
+                continue
+            team = 1 if p > 0 else -1
+            kind = abs(p)
+            score += PIECE_VALUES[kind] * team
 
-                    if (ri == 3 or ri == 4) and (ci == 3 or ci == 4): ## CENTER
-                        score += 0.5 * team
-                    if (ri == 2 or ri == 5) and (ci == 2 or ci == 5): ## SEMI-CENTER
-                        score += 0.25 * team
-                    if (ri == 1 or ri == 6) and (ci == 1 or ci == 6): ## OUTER
-                        score -= 0.25 * team
-                    if (ri == 0 or ri == 7) and (ci == 0 or ci == 7): ## CORNERS
-                        score -= 0.5 * team
+            if kind == 1:  ## DOUBLED PAWNS: penalty for a friendly pawn right behind
+                behind = row + team
+                if 0 <= behind <= 7 and s[behind][col] == p:
+                    score -= 0.5 * team
+            elif kind == 2:
+                score += KNIGHT_RING_BONUS[ring(row, col)] * team
+            elif kind == 3:
+                score += BISHOP_RING_BONUS[ring(row, col)] * team
+            elif kind == 6:
+                home = 7 if team == 1 else 0
+                if row == home:
+                    score += KING_SAFETY.get(col, 0) * team
 
-                if p == 3 or p == -3: ## BISHOPS
-                    score += 3 * team
-
-                    if (ri == 3 or ri == 4) and (ci == 3 or ci == 4): ## CENTER
-                        score += 0.5 * team
-                    if (ri == 2 or ri == 5) and (ci == 2 or ci == 5): ## SEMI-CENTER
-                        score += 0.25 * team
-
-                if p == 4 or p == -4: ## ROOKS
-                    score += 5 * team
-
-                if p == 5 or p == -5: ## QUEENS
-                    score += 9 * team
-
-                if p == 6 or p == -6: ## KINGS
-                    if team == 1:
-                        if (ri == 7 and ci == 2) or (ri == 7 and ci == 6): ## SAFE
-                            score += 0.75
-                        if (ri == 7 and ci == 1) or (ri == 7 and ci == 7): ## SEMI-SAFE
-                            score += 0.25
-
-                    if team == -1:
-                        if (ri == 0 and ci == 2) or (ri == 0 and ci == 6): ## SAFE
-                            score -= 0.75
-                        if (ri == 0 and ci == 1) or (ri == 0 and ci == 7): ## SEMI-SAFE
-                            score -= 0.25
-
-        return score
+    return score

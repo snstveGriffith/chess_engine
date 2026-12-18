@@ -1,571 +1,214 @@
 # PIECES
-
 # 0 = empty
+# 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king
+# positive = white, negative = black
+#
+# Row 0 is black's back rank, row 7 is white's back rank.
+# A move is (new_row, new_col, promotion_piece) for one piece,
+# or (row, col, new_row, new_col, promotion_piece) in get_all_legal_moves.
 
-# 1 - white pawn
-# 2 - white knight
-# 3 - white bishop
-# 4 - white rook
-# 5 - white queen
-# 6 - white king
+KNIGHT_STEPS = ((2, 1), (2, -1), (-2, 1), (-2, -1), (1, 2), (1, -2), (-1, 2), (-1, -2))
+KING_STEPS = ((1, 1), (1, 0), (1, -1), (0, 1), (0, -1), (-1, 1), (-1, 0), (-1, -1))
+DIAGONALS = ((1, 1), (1, -1), (-1, 1), (-1, -1))
+STRAIGHTS = ((1, 0), (-1, 0), (0, 1), (0, -1))
+SLIDES = {3: DIAGONALS, 4: STRAIGHTS, 5: DIAGONALS + STRAIGHTS}
 
-# -1 - black pawn
-# -2 - black knight
-# -3 - black bishop
-# -4 - black rook
-# -5 - black queen
-# -6 - black king
+## Castling rights lost when a piece moves from, or is captured on, these squares
+CASTLING_SQUARES = {
+    (7, 4): {'K', 'Q'}, (7, 7): {'K'}, (7, 0): {'Q'},
+    (0, 4): {'k', 'q'}, (0, 7): {'k'}, (0, 0): {'q'},
+}
+
+START = [[-4, -2, -3, -5, -6, -3, -2, -4],
+         [-1, -1, -1, -1, -1, -1, -1, -1],
+         [ 0,  0,  0,  0,  0,  0,  0,  0],
+         [ 0,  0,  0,  0,  0,  0,  0,  0],
+         [ 0,  0,  0,  0,  0,  0,  0,  0],
+         [ 0,  0,  0,  0,  0,  0,  0,  0],
+         [ 1,  1,  1,  1,  1,  1,  1,  1],
+         [ 4,  2,  3,  5,  6,  3,  2,  4]]
+
+
+def on_board(row, col):
+    return 0 <= row < 8 and 0 <= col < 8
+
 
 class Board:
     def __init__(self):
-        self.state = [[-4,-2,-3,-5,-6,-3,-2,-4],
-                      [-1,-1,-1,-1,-1,-1,-1,-1],
-                      [ 0, 0, 0, 0, 0, 0, 0, 0],
-                      [ 0, 0, 0, 0, 0, 0, 0, 0],
-                      [ 0, 0, 0, 0, 0, 0, 0, 0],
-                      [ 0, 0, 0, 0, 0, 0, 0, 0],
-                      [ 1, 1, 1, 1, 1, 1, 1, 1],
-                      [ 4, 2, 3, 5, 6, 3, 2, 4]]
-        
-        self.white_king_moved = False
-        self.black_king_moved = False
-        self.white_rook_a_moved = False
-        self.white_rook_h_moved = False
-        self.black_rook_a_moved = False
-        self.black_rook_h_moved = False
-                
-    def move_piece(self,row,column,new_row,new_column,promotion_piece=None):
-        piece = self.state[row][column]
-        team = 1 if self.state[row][column] > 0 else -1
-        target_piece = self.state[new_row][new_column]
+        self.state = [r[:] for r in START]
+        self.castling = {'K', 'Q', 'k', 'q'}  ## K/Q = white kingside/queenside, k/q = black
+        self.en_passant = None  ## square a pawn skipped over on the last move
+        self.halfmoves = 0      ## moves since the last capture or pawn move (50-move rule)
 
-        if (piece == 6) and (row == 7 and column == 4) and (new_row == 7 and new_column == 6) and self.state[7][7] == 4: ## WHITE KINGSIDE CASTLE
-            self.state[row][column] = 0
-            self.state[new_row][new_column] = piece
-            self.state[7][5] = 4
-            self.state[7][7] = 0
+    def copy(self):
+        board = Board.__new__(Board)
+        board.state = [r[:] for r in self.state]
+        board.castling = set(self.castling)
+        board.en_passant = self.en_passant
+        board.halfmoves = self.halfmoves
+        return board
 
-        elif (piece == 6) and (row == 7 and column == 4) and (new_row == 7 and new_column == 2) and self.state[7][0] == 4: ## WHITE QUEENSIDE CASTLE
-            self.state[row][column] = 0
-            self.state[new_row][new_column] = piece
-            self.state[7][3] = 4
-            self.state[7][0] = 0
+    def key(self):
+        ## Identifies a position, for threefold repetition
+        return tuple(map(tuple, self.state)), frozenset(self.castling), self.en_passant
 
-        elif (piece == -6) and (row == 0 and column == 4) and (new_row == 0 and new_column == 6) and self.state[0][7] == -4: ## BLACK KINGSIDE CASTLE
-            self.state[row][column] = 0
-            self.state[new_row][new_column] = piece
-            self.state[0][5] = -4
-            self.state[0][7] = 0
+    def move_piece(self, row, col, new_row, new_col, promotion_piece=None):
+        s = self.state
+        piece = s[row][col]
+        team = 1 if piece > 0 else -1
+        captured = s[new_row][new_col]
 
-        elif (piece == -6) and (row == 0 and column == 4) and (new_row == 0 and new_column == 2) and self.state[0][0] == -4: ## BLACK QUEENSIDE CASTLE
-            self.state[row][column] = 0
-            self.state[new_row][new_column] = piece
-            self.state[0][3] = -4
-            self.state[0][0] = 0
+        if abs(piece) == 1 and (new_row, new_col) == self.en_passant:  ## EN PASSANT
+            captured = s[row][new_col]
+            s[row][new_col] = 0
 
-        elif (piece == 1) and (target_piece == -7): ## CAPTURE ON EN PASSANT SQUARE WHITE
-            self.state[row][column] = 0
-            if promotion_piece != None:
-                self.state[new_row][new_column] = promotion_piece
-            else:
-                self.state[new_row][new_column] = piece
-            self.state[new_row + 1][new_column] = 0
+        if abs(piece) == 6 and abs(new_col - col) == 2:  ## CASTLING: move the rook too
+            rook_col, rook_new_col = (7, 5) if new_col == 6 else (0, 3)
+            s[row][rook_new_col] = s[row][rook_col]
+            s[row][rook_col] = 0
 
-        elif (piece == -1) and (target_piece == 7): ## CAPTURE ON EN PASSANT SQUARE BLACK
-            self.state[row][column] = 0
-            if promotion_piece != None:
-                self.state[new_row][new_column] = -promotion_piece
-            else:
-                self.state[new_row][new_column] = piece
-            self.state[new_row - 1][new_column] = 0
+        s[row][col] = 0
+        s[new_row][new_col] = promotion_piece * team if promotion_piece else piece
 
+        if abs(piece) == 1 and abs(new_row - row) == 2:
+            self.en_passant = ((row + new_row) // 2, col)
         else:
-            self.state[row][column] = 0
-            if promotion_piece != None:
-                self.state[new_row][new_column] = promotion_piece if team == 1 else -promotion_piece
-            else:
-                self.state[new_row][new_column] = piece
+            self.en_passant = None
 
-        for i in range(len(self.state)): ## CLEAR OLD EN PASSANT MARKERS
-            for j in range(len(self.state[i])):
-                if self.state[i][j] == 7 or self.state[i][j] == -7:
-                    self.state[i][j] = 0
+        self.castling -= CASTLING_SQUARES.get((row, col), set())
+        self.castling -= CASTLING_SQUARES.get((new_row, new_col), set())
 
-        if (piece == 1) and (new_row == row - 2): ## WHITE EN PASSANT MARKER
-            self.state[row - 1][column] = 7
-        elif (piece == -1) and (new_row == row + 2): ## BLACK EN PASSANT MARKER
-            self.state[row + 1][column] = -7
+        self.halfmoves = 0 if abs(piece) == 1 or captured else self.halfmoves + 1
 
-        ## TRACK KING / ROOK MOVES FOR CASTLING
-        if piece == 6:
-            self.white_king_moved = True
-        elif piece == -6:
-            self.black_king_moved = True
-        elif piece == 4 and row == 7 and column == 0:
-            self.white_rook_a_moved = True
-        elif piece == 4 and row == 7 and column == 7:
-            self.white_rook_h_moved = True
-        elif piece == -4 and row == 0 and column == 0:
-            self.black_rook_a_moved = True
-        elif piece == -4 and row == 0 and column == 7:
-            self.black_rook_h_moved = True
+    def is_attacked(self, row, col, by):
+        ## Is (row, col) attacked by team `by`?
+        s = self.state
 
-        white_in_check, black_in_check, white_king_pos, black_king_pos = self.king_check_check()
+        pawn_row = row + by  ## white pawns attack upwards, black pawns downwards
+        for dc in (-1, 1):
+            if on_board(pawn_row, col + dc) and s[pawn_row][col + dc] == by:
+                return True
 
-    def long_range_recursion(self,row,column,dirx,diry,team):
-        c_row = row + dirx
-        c_col = column + diry
+        for steps, piece in ((KNIGHT_STEPS, 2), (KING_STEPS, 6)):
+            for dr, dc in steps:
+                r, c = row + dr, col + dc
+                if on_board(r, c) and s[r][c] == piece * by:
+                    return True
+
+        for directions, pieces in ((DIAGONALS, (3, 5)), (STRAIGHTS, (4, 5))):
+            for dr, dc in directions:
+                r, c = row + dr, col + dc
+                while on_board(r, c):
+                    p = s[r][c]
+                    if p != 0:
+                        if p * by > 0 and abs(p) in pieces:
+                            return True
+                        break
+                    r += dr
+                    c += dc
+        return False
+
+    def king_pos(self, team):
+        for r in range(8):
+            for c in range(8):
+                if self.state[r][c] == 6 * team:
+                    return r, c
+
+    def in_check(self, team):
+        return self.is_attacked(*self.king_pos(team), -team)
+
+    def pseudo_legal_moves(self, row, col):
+        ## Moves that follow how the piece moves, ignoring whether they leave the king in check
+        s = self.state
+        piece = s[row][col]
+        team = 1 if piece > 0 else -1
+        kind = abs(piece)
+        moves = []
+
+        if kind == 1:  ## PAWN
+            forward = row - team
+            targets = []
+            if s[forward][col] == 0:
+                targets.append((forward, col))
+                start_row = 6 if team == 1 else 1
+                if row == start_row and s[forward - team][col] == 0:
+                    targets.append((forward - team, col))
+            en_passant_row = 2 if team == 1 else 5
+            for c in (col - 1, col + 1):
+                if on_board(forward, c):
+                    if s[forward][c] * team < 0 or (forward, c) == self.en_passant == (en_passant_row, c):
+                        targets.append((forward, c))
+            last_row = 0 if team == 1 else 7
+            for r, c in targets:
+                if r == last_row:
+                    moves += [(r, c, p) for p in (5, 4, 3, 2)]  ## promote to queen, rook, bishop or knight
+                else:
+                    moves.append((r, c, None))
+
+        elif kind in (2, 6):  ## KNIGHT, KING
+            for dr, dc in KNIGHT_STEPS if kind == 2 else KING_STEPS:
+                r, c = row + dr, col + dc
+                if on_board(r, c) and s[r][c] * team <= 0:
+                    moves.append((r, c, None))
+
+        else:  ## BISHOP, ROOK, QUEEN
+            for dr, dc in SLIDES[kind]:
+                r, c = row + dr, col + dc
+                while on_board(r, c) and s[r][c] * team <= 0:
+                    moves.append((r, c, None))
+                    if s[r][c] != 0:
+                        break
+                    r += dr
+                    c += dc
+
+        if kind == 6:  ## CASTLING: not out of, through, or into check (into is checked in get_legal_moves)
+            home = 7 if team == 1 else 0
+            kingside, queenside = ('K', 'Q') if team == 1 else ('k', 'q')
+            if (row, col) == (home, 4) and not self.is_attacked(home, 4, -team):
+                if kingside in self.castling and s[home][5] == s[home][6] == 0 \
+                        and not self.is_attacked(home, 5, -team):
+                    moves.append((home, 6, None))
+                if queenside in self.castling and s[home][1] == s[home][2] == s[home][3] == 0 \
+                        and not self.is_attacked(home, 3, -team):
+                    moves.append((home, 2, None))
+
+        return moves
+
+    def get_legal_moves(self, row, col, captures_only=False):
+        team = 1 if self.state[row][col] > 0 else -1
         legal_moves = []
-
-        if c_row < 0 or c_row > 7 or c_col < 0 or c_col > 7:
-            return legal_moves
-
-        c_piece = self.state[c_row][c_col]
-
-        if c_piece == 0:
-            legal_moves.append((c_row,c_col,None))
-            legal_moves += self.long_range_recursion(c_row,c_col,dirx,diry,team)
-            return legal_moves
-
-        if team > 0 and c_piece < 0:
-            legal_moves.append((c_row,c_col,None))
-        elif team < 0 and c_piece > 0:
-            legal_moves.append((c_row,c_col,None))
+        for move in self.pseudo_legal_moves(row, col):
+            if captures_only and not self.is_capture(row, col, move):
+                continue
+            child = self.copy()
+            child.move_piece(row, col, *move)
+            if not child.in_check(team):
+                legal_moves.append(move)
         return legal_moves
-    
-    def king_check_check(self):
-        white_in_check = False
-        black_in_check = False
-        white_king_pos = None
-        black_king_pos = None
 
-        for row in range(len(self.state)):
-            for col in range(len(self.state[row])):
-                if self.state[row][col] == 6: ## WHITE KING
-                    white_king_pos = (row, col)
+    def is_capture(self, row, col, move):
+        new_row, new_col, promotion_piece = move
+        return (self.state[new_row][new_col] != 0 or promotion_piece is not None
+                or (abs(self.state[row][col]) == 1 and new_col != col))
 
-                    team = 1
-
-                    ##CHECK FOR PAWNS
-                    if row - 1 >= 0:
-                        if col + 1 <= 7 and self.state[row - 1][col + 1] == -1:
-                            white_in_check = True
-                        if col - 1 >= 0 and self.state[row - 1][col - 1] == -1:
-                            white_in_check = True
-
-                    ##CHECK FOR KNIGHTS:
-                    knight_moves = ((row + 2, col + 1), (row + 2, col - 1), (row - 2, col + 1), (row - 2, col - 1), (row + 1, col + 2), (row + 1, col - 2), (row - 1, col + 2), (row - 1, col -2))
-                    for i in knight_moves:
-                        if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                            r = i[0]
-                            c = i[1]
-                            if self.state[r][c] == -2:
-                                white_in_check = True
-                    
-                    ##CHECK FOR BISHOP / QUEEN DIAGONALS
-                    legal_moves = []
-                    legal_moves += self.long_range_recursion(row,col,-1,-1,team)
-                    legal_moves += self.long_range_recursion(row,col,-1,1,team)
-                    legal_moves += self.long_range_recursion(row,col,1,-1,team)
-                    legal_moves += self.long_range_recursion(row,col,1,1,team)
-
-                    for i in legal_moves:
-                        r = i[0]
-                        c = i[1]
-                        if self.state[r][c] == -3 or self.state[r][c] == -5:
-                            white_in_check = True
-
-                    ##CHECK FOR ROOK / QUEEN STRAIGHTS
-                    legal_moves = []
-                    legal_moves += self.long_range_recursion(row,col,1,0,team)
-                    legal_moves += self.long_range_recursion(row,col,-1,0,team)
-                    legal_moves += self.long_range_recursion(row,col,0,1,team)
-                    legal_moves += self.long_range_recursion(row,col,0,-1,team)
-
-                    for i in legal_moves:
-                        r = i[0]
-                        c = i[1]
-                        if self.state[r][c] == -4 or self.state[r][c] == -5:
-                            white_in_check = True
-
-                    ##CHECK FOR KING
-                    king_moves = ((row + 1, col - 1),(row + 1, col),(row + 1, col + 1),
-                                (row, col - 1),(row, col + 1),
-                                (row - 1, col - 1),(row - 1, col),(row - 1, col + 1),)
-                    for i in king_moves:
-                        if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                            r = i[0]
-                            c = i[1]
-                            if self.state[r][c] == -6:
-                                white_in_check = True
-
-                elif self.state[row][col] == -6: ## BLACK KING
-                    black_king_pos = (row, col)
-
-                    team = -1
-
-                    ##CHECK FOR PAWNS
-                    if row + 1 <= 7:
-                        if col + 1 <= 7 and self.state[row + 1][col + 1] == 1:
-                            black_in_check = True
-                        if col - 1 >= 0 and self.state[row + 1][col - 1] == 1:
-                            black_in_check = True
-
-                    ##CHECK FOR KNIGHTS:
-                    knight_moves = ((row + 2, col + 1), (row + 2, col - 1), (row - 2, col + 1), (row - 2, col - 1), (row + 1, col + 2), (row + 1, col - 2), (row - 1, col + 2), (row - 1, col -2))
-                    for i in knight_moves:
-                        if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                            r = i[0]
-                            c = i[1]
-                            if self.state[r][c] == 2:
-                                black_in_check = True
-                    
-                    ##CHECK FOR BISHOP / QUEEN DIAGONALS
-                    legal_moves = []
-                    legal_moves += self.long_range_recursion(row,col,-1,-1,team)
-                    legal_moves += self.long_range_recursion(row,col,-1,1,team)
-                    legal_moves += self.long_range_recursion(row,col,1,-1,team)
-                    legal_moves += self.long_range_recursion(row,col,1,1,team)
-
-                    for i in legal_moves:
-                        r = i[0]
-                        c = i[1]
-                        if self.state[r][c] == 3 or self.state[r][c] == 5:
-                            black_in_check = True
-
-                    ##CHECK FOR ROOK / QUEEN STRAIGHTS
-                    legal_moves = []
-                    legal_moves += self.long_range_recursion(row,col,1,0,team)
-                    legal_moves += self.long_range_recursion(row,col,-1,0,team)
-                    legal_moves += self.long_range_recursion(row,col,0,1,team)
-                    legal_moves += self.long_range_recursion(row,col,0,-1,team)
-
-                    for i in legal_moves:
-                        r = i[0]
-                        c = i[1]
-                        if self.state[r][c] == 4 or self.state[r][c] == 5:
-                            black_in_check = True
-
-                    ##CHECK FOR KING
-                    king_moves = ((row + 1, col - 1),(row + 1, col),(row + 1, col + 1),
-                                (row, col - 1),(row, col + 1),
-                                (row - 1, col - 1),(row - 1, col),(row - 1, col + 1),)
-                    for i in king_moves:
-                        if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                            r = i[0]
-                            c = i[1]
-                            if self.state[r][c] == 6:
-                                black_in_check = True
-
-        if not white_in_check:
-            white_king_pos = None
-
-        if not black_in_check:
-            black_king_pos = None
-
-        return white_in_check, black_in_check, white_king_pos, black_king_pos
-
-    def get_legal_moves(self, row, column):
-        piece = self.state[row][column]
-        legal_moves = []
-        team = 1 if self.state[row][column] > 0 else -1
-        
-        if piece == 1: ##WHITE PAWN LOGIC
-            pawn_moves = []
-            legal_row = row - 1
-
-            if legal_row == 0:
-                pawn_moves.append((legal_row,column,2)) ## PASS OPTION TO UPGRADE TO VARIOUS PIECES
-                pawn_moves.append((legal_row,column,3))
-                pawn_moves.append((legal_row,column,4))
-                pawn_moves.append((legal_row,column,5))
-            else:
-                pawn_moves.append((legal_row,column,None))
-
-            pawn_captures = []
-            if legal_row == 0:
-                pawn_captures.append((legal_row, column-1,2))
-                pawn_captures.append((legal_row, column-1,3))
-                pawn_captures.append((legal_row, column-1,4))
-                pawn_captures.append((legal_row, column-1,5))
-                pawn_captures.append((legal_row, column+1,2))
-                pawn_captures.append((legal_row, column+1,3))
-                pawn_captures.append((legal_row, column+1,4))
-                pawn_captures.append((legal_row, column+1,5))
-            else:
-                pawn_captures.append((legal_row, column-1,None))
-                pawn_captures.append((legal_row, column+1,None))
-            
-            if row == 6: ## IF ON STARTING SQUARE, ALLOW TWO
-                legal_row_2 = row - 2
-                pawn_moves.append((legal_row_2,column,None))
-
-            for i in pawn_moves:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    if self.state[i[0]][i[1]] == 0:
-                        legal_moves.append((i))
-            
-            for i in pawn_captures:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    if self.state[i[0]][i[1]] < 0:
-                        legal_moves.append((i))
-        
-        if piece == -1: ##BLACK PAWN LOGIC
-            pawn_moves = []
-            legal_row = row + 1
-
-            if legal_row == 7:
-                pawn_moves.append((legal_row,column,2))
-                pawn_moves.append((legal_row,column,3))
-                pawn_moves.append((legal_row,column,4))
-                pawn_moves.append((legal_row,column,5))
-            else:
-                pawn_moves.append((legal_row,column,None))
-
-            pawn_captures = []
-            if legal_row == 7:
-                pawn_captures.append((legal_row, column-1,2))
-                pawn_captures.append((legal_row, column-1,3))
-                pawn_captures.append((legal_row, column-1,4))
-                pawn_captures.append((legal_row, column-1,5))
-                pawn_captures.append((legal_row, column+1,2))
-                pawn_captures.append((legal_row, column+1,3))
-                pawn_captures.append((legal_row, column+1,4))
-                pawn_captures.append((legal_row, column+1,5))
-            else:
-                pawn_captures.append((legal_row, column-1,None))
-                pawn_captures.append((legal_row, column+1,None))
-            
-            if row == 1:
-                legal_row_2 = row + 2
-                pawn_moves.append((legal_row_2,column,None))
-
-            for i in pawn_moves:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    if self.state[i[0]][i[1]] == 0:
-                        legal_moves.append((i))
-            
-            for i in pawn_captures:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    if self.state[i[0]][i[1]] > 0:
-                        legal_moves.append((i))
-
-        if piece == 2 or piece == -2: ## KNIGHT LOGIC
-            knight_moves = ((row + 2, column + 1), (row + 2, column - 1), (row - 2, column + 1), (row - 2, column - 1), (row + 1, column + 2), (row + 1, column - 2), (row - 1, column + 2), (row - 1, column -2))
-            for i in knight_moves:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    match team:
-                        case 1:
-                            if self.state[i[0]][i[1]] <= 0:
-                                legal_moves.append((i[0],i[1],None))
-                        case -1:
-                            if self.state[i[0]][i[1]] >= 0:
-                                legal_moves.append((i[0],i[1],None))
-
-        if piece == 3 or piece == -3: ##BISHOP LOGIC
-            legal_moves += self.long_range_recursion(row,column,-1,-1,team)
-            legal_moves += self.long_range_recursion(row,column,-1,1,team)
-            legal_moves += self.long_range_recursion(row,column,1,-1,team)
-            legal_moves += self.long_range_recursion(row,column,1,1,team)
-
-        if piece == 4 or piece == -4: ##ROOK LOGIC
-            legal_moves += self.long_range_recursion(row,column,1,0,team)
-            legal_moves += self.long_range_recursion(row,column,-1,0,team)
-            legal_moves += self.long_range_recursion(row,column,0,1,team)
-            legal_moves += self.long_range_recursion(row,column,0,-1,team)
-
-        if piece == 5 or piece == -5: ##QUEEN LOGIC
-            legal_moves += self.long_range_recursion(row,column,1,0,team)
-            legal_moves += self.long_range_recursion(row,column,-1,0,team)
-            legal_moves += self.long_range_recursion(row,column,0,1,team)
-            legal_moves += self.long_range_recursion(row,column,0,-1,team)
-            legal_moves += self.long_range_recursion(row,column,-1,-1,team)
-            legal_moves += self.long_range_recursion(row,column,-1,1,team)
-            legal_moves += self.long_range_recursion(row,column,1,-1,team)
-            legal_moves += self.long_range_recursion(row,column,1,1,team)
-        
-        if piece == 6 or piece == -6: ## KING LOGIC
-            king_moves = ((row + 1, column - 1),(row + 1, column),(row + 1, column +1),
-                          (row, column - 1),(row, column +1),
-                          (row - 1, column - 1),(row - 1, column),(row - 1, column + 1),)
-            for i in king_moves:
-                if i[0] >= 0 and i[1] >= 0 and i[0] <= 7 and i[1] <= 7:
-                    match team:
-                        case 1:
-                            if self.state[i[0]][i[1]] <= 0:
-                                legal_moves.append((i[0],i[1],None))
-                        case -1:
-                            if self.state[i[0]][i[1]] >= 0:
-                                legal_moves.append((i[0],i[1],None))
-
-            if piece == 6 and row == 7 and column == 4 and not self.white_king_moved:
-                if not self.white_rook_h_moved and self.state[7][7] == 4:
-                    if self.state[7][5] == 0 and self.state[7][6] == 0:
-                        legal_moves.append((7, 6, None))
-
-                if not self.white_rook_a_moved and self.state[7][0] == 4:
-                    if self.state[7][1] == 0 and self.state[7][2] == 0 and self.state[7][3] == 0:
-                        legal_moves.append((7, 2, None))
-
-            if piece == -6 and row == 0 and column == 4 and not self.black_king_moved:
-                if not self.black_rook_h_moved and self.state[0][7] == -4:
-                    if self.state[0][5] == 0 and self.state[0][6] == 0:
-                        legal_moves.append((0, 6, None))
-
-                if not self.black_rook_a_moved and self.state[0][0] == -4:
-                    if self.state[0][1] == 0 and self.state[0][2] == 0 and self.state[0][3] == 0:
-                        legal_moves.append((0, 2, None))
-
-        saved_board_state = [r[:] for r in self.state]
-        saved_white_king_moved = self.white_king_moved
-        saved_black_king_moved = self.black_king_moved
-        saved_white_rook_a_moved = self.white_rook_a_moved
-        saved_white_rook_h_moved = self.white_rook_h_moved
-        saved_black_rook_a_moved = self.black_rook_a_moved
-        saved_black_rook_h_moved = self.black_rook_h_moved
-
-        for move in legal_moves[:]:
-            self.state = [r[:] for r in saved_board_state]
-            self.white_king_moved = saved_white_king_moved
-            self.black_king_moved = saved_black_king_moved
-            self.white_rook_a_moved = saved_white_rook_a_moved
-            self.white_rook_h_moved = saved_white_rook_h_moved
-            self.black_rook_a_moved = saved_black_rook_a_moved
-            self.black_rook_h_moved = saved_black_rook_h_moved
-
-            new_row = move[0]
-            new_col = move[1]
-            promotion_piece = move[2]
-
-            ## EXTRA CASTLING CHECK: cannot castle out of, through, or into check
-            if piece == 6 and row == 7 and column == 4 and new_row == 7 and new_col == 6:
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if w_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.move_piece(7,4,7,5,None)
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if w_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.state = [r[:] for r in saved_board_state]
-                self.white_king_moved = saved_white_king_moved
-                self.black_king_moved = saved_black_king_moved
-                self.white_rook_a_moved = saved_white_rook_a_moved
-                self.white_rook_h_moved = saved_white_rook_h_moved
-                self.black_rook_a_moved = saved_black_rook_a_moved
-                self.black_rook_h_moved = saved_black_rook_h_moved
-
-            elif piece == 6 and row == 7 and column == 4 and new_row == 7 and new_col == 2:
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if w_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.move_piece(7,4,7,3,None)
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if w_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.state = [r[:] for r in saved_board_state]
-                self.white_king_moved = saved_white_king_moved
-                self.black_king_moved = saved_black_king_moved
-                self.white_rook_a_moved = saved_white_rook_a_moved
-                self.white_rook_h_moved = saved_white_rook_h_moved
-                self.black_rook_a_moved = saved_black_rook_a_moved
-                self.black_rook_h_moved = saved_black_rook_h_moved
-
-            elif piece == -6 and row == 0 and column == 4 and new_row == 0 and new_col == 6:
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if b_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.move_piece(0,4,0,5,None)
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if b_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.state = [r[:] for r in saved_board_state]
-                self.white_king_moved = saved_white_king_moved
-                self.black_king_moved = saved_black_king_moved
-                self.white_rook_a_moved = saved_white_rook_a_moved
-                self.white_rook_h_moved = saved_white_rook_h_moved
-                self.black_rook_a_moved = saved_black_rook_a_moved
-                self.black_rook_h_moved = saved_black_rook_h_moved
-
-            elif piece == -6 and row == 0 and column == 4 and new_row == 0 and new_col == 2:
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if b_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.move_piece(0,4,0,3,None)
-                w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-                if b_in_check:
-                    legal_moves.remove(move)
-                    continue
-
-                self.state = [r[:] for r in saved_board_state]
-                self.white_king_moved = saved_white_king_moved
-                self.black_king_moved = saved_black_king_moved
-                self.white_rook_a_moved = saved_white_rook_a_moved
-                self.white_rook_h_moved = saved_white_rook_h_moved
-                self.black_rook_a_moved = saved_black_rook_a_moved
-                self.black_rook_h_moved = saved_black_rook_h_moved
-            
-            self.move_piece(row,column,new_row,new_col,promotion_piece)
-            w_in_check, b_in_check, white_king_pos, black_king_pos = self.king_check_check()
-
-            if team == 1:
-                if w_in_check:
-                    legal_moves.remove(move)
-
-            if team == -1:
-                if b_in_check:
-                    legal_moves.remove(move)
-
-        self.state = saved_board_state
-        self.white_king_moved = saved_white_king_moved
-        self.black_king_moved = saved_black_king_moved
-        self.white_rook_a_moved = saved_white_rook_a_moved
-        self.white_rook_h_moved = saved_white_rook_h_moved
-        self.black_rook_a_moved = saved_black_rook_a_moved
-        self.black_rook_h_moved = saved_black_rook_h_moved
-
-        return legal_moves
-    
-    def get_all_legal_moves(self, team):
+    def get_all_legal_moves(self, team, captures_only=False):
         all_legal_moves = []
-        x = 0
-        for r in self.state:
-            y = 0
-            for c in r:
-                if c * team > 0:
-                    piece_moves = self.get_legal_moves(x, y)
-                    for move in piece_moves:
-                        all_legal_moves.append((x, y, move[0], move[1], move[2]))
-                y += 1
-            x += 1
+        for row in range(8):
+            for col in range(8):
+                if self.state[row][col] * team > 0:
+                    for move in self.get_legal_moves(row, col, captures_only):
+                        all_legal_moves.append((row, col) + move)
         return all_legal_moves
-    
+
+    def insufficient_material(self):
+        ## Only kings, or kings and a single knight or bishop
+        others = [abs(p) for r in self.state for p in r if p != 0 and abs(p) != 6]
+        return others in ([], [2], [3])
+
     def check_for_win(self, team):
-        all_legal_moves = self.get_all_legal_moves(team)
-        if len(all_legal_moves) == 0:
-            white_in_check, black_in_check, white_king_pos, black_king_pos = self.king_check_check()
-            match team:
-                case 1:
-                    if white_in_check:
-                        return -1 ## WHITE CHECKMATE
-                    else:
-                        return 0 ## STALEMATE
-                case -1:
-                    if black_in_check:
-                        return 1 ## BLACK CHECKMATE
-                    else:
-                        return 0
-                        
+        ## team = side to move. Returns 1 (white wins), -1 (black wins), 0 (draw) or None (game goes on)
+        if not self.get_all_legal_moves(team):
+            return -team if self.in_check(team) else 0
+        if self.halfmoves >= 100 or self.insufficient_material():
+            return 0
+        return None

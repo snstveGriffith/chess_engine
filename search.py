@@ -1,89 +1,58 @@
-from board import Board
-from evaluate import Evaluate
+from evaluate import evaluate, PIECE_VALUES
 
-class Search:
-    def __init__(self):
-        self.evaluate = Evaluate()
-        pass
+MATE = 1000
+QUIESCENCE_DEPTH = 4  ## how many captures deep to keep looking after the main search ends
 
-    def copy_board(self, board):
-        new_board = Board()
-        new_board.state = [r[:] for r in board.state]
-        new_board.white_king_moved = board.white_king_moved
-        new_board.black_king_moved = board.black_king_moved
-        new_board.white_rook_a_moved = board.white_rook_a_moved
-        new_board.white_rook_h_moved = board.white_rook_h_moved
-        new_board.black_rook_a_moved = board.black_rook_a_moved
-        new_board.black_rook_h_moved = board.black_rook_h_moved
-        return new_board
 
-    def move_order_score(self, board, move):
-        target_piece = board.state[move[2]][move[3]]
+def move_order_score(board, move):
+    ## Try promotions and captures of valuable pieces first: alpha-beta prunes more
+    row, col, new_row, new_col, promotion_piece = move
+    score = 100 if promotion_piece else 0
+    return score + PIECE_VALUES.get(abs(board.state[new_row][new_col]), 0) * 10
 
-        score = 0
 
-        ## PROMOTIONS FIRST
-        if move[4] is not None:
-            score += 100
+def quiescence(board, team, alpha, beta, depth=QUIESCENCE_DEPTH):
+    ## Keep searching captures only, so the engine doesn't stop right before a recapture
+    stand_pat = team * evaluate(board)
+    if stand_pat >= beta or depth == 0:
+        return stand_pat
+    alpha = max(alpha, stand_pat)
 
-        ## CAPTURES FIRST
-        if target_piece != 0 and target_piece != 7 and target_piece != -7:
-            score += abs(target_piece) * 10
+    captures = board.get_all_legal_moves(team, captures_only=True)
+    captures.sort(key=lambda m: move_order_score(board, m), reverse=True)
+    for move in captures:
+        child = board.copy()
+        child.move_piece(*move)
+        score = -quiescence(child, -team, -beta, -alpha, depth - 1)
+        if score >= beta:
+            return score
+        alpha = max(alpha, score)
+    return alpha
 
-        return score
 
-    def minmax(self, board, team, depth, alpha=-99999, beta=99999):
-        legal_moves = board.get_all_legal_moves(team)
+def negamax(board, team, depth, alpha=-99999, beta=99999):
+    ## Score from the point of view of `team` (1 = white, -1 = black), and the best move
+    if depth == 0:
+        return quiescence(board, team, alpha, beta), None
 
-        if len(legal_moves) == 0:
-            white_in_check, black_in_check, white_king_pos, black_king_pos = board.king_check_check()
+    moves = board.get_all_legal_moves(team)
+    if not moves:
+        ## Checkmate (a faster mate scores higher) or stalemate
+        return (-MATE - depth if board.in_check(team) else 0), None
 
-            if team == 1:
-                if white_in_check:
-                    return -1000 - depth, None
-                else:
-                    return 0, None
+    moves.sort(key=lambda m: move_order_score(board, m), reverse=True)
+    best_score, best_move = None, None
+    for move in moves:
+        child = board.copy()
+        child.move_piece(*move)
+        score = -negamax(child, -team, depth - 1, -beta, -alpha)[0]
+        if best_score is None or score > best_score:
+            best_score, best_move = score, move
+        alpha = max(alpha, score)
+        if alpha >= beta:
+            break
+    return best_score, best_move
 
-            if team == -1:
-                if black_in_check:
-                    return 1000 + depth, None
-                else:
-                    return 0, None
 
-        if depth == 0:
-            return self.evaluate.evaluate(board), None
-
-        legal_moves.sort(key=lambda move: self.move_order_score(board, move), reverse=True)
-
-        best_eval = None
-        best_move = None
-
-        for m in legal_moves:
-            child_board = self.copy_board(board)
-            child_board.move_piece(m[0], m[1], m[2], m[3], m[4])
-
-            eval, dont_need = self.minmax(child_board, team * -1, depth - 1, alpha, beta)
-
-            match team:
-                case 1:
-                    if best_eval is None or eval > best_eval:
-                        best_eval = eval
-                        best_move = m
-
-                    if best_eval > alpha:
-                        alpha = best_eval
-
-                case -1:
-                    if best_eval is None or eval < best_eval:
-                        best_eval = eval
-                        best_move = m
-
-                    if best_eval < beta:
-                        beta = best_eval
-
-            print('move:', m, 'eval:', eval)
-
-            if beta <= alpha:
-                break
-        
-        return best_eval, best_move
+def best_move(board, team, depth):
+    return negamax(board, team, depth)[1]
